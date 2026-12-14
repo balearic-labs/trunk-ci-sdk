@@ -43,6 +43,7 @@ The V3 helpers validate and return frozen plain data. The same `WorkflowPlanV3` 
 ### Lifecycle and dependencies
 
 - Each workflow has a nonempty `triggers` array of unique `candidate`, `landed`, or `cleanup` entries. With a `candidate` trigger, `activation` defaults to `eager` (including Draft Changes). `ready` waits for both a Ready Change and its Candidate. A workflow without `candidate` omits `activation`.
+- Optional workflow-level `services` lists repository service names, for example `services: ['API', 'Web-UI']`. Trunk runs an otherwise eligible workflow when any resolved service is affected. It ignores unknown names individually. Omitted, empty or entirely unresolved lists impose no restriction. New or changed workflow definitions and uncertain service attribution also bypass filtering.
 - Every workflow contains at least one job. Workflow and job names trim surrounding whitespace and must be unique within their map. A name must be nonempty, well-formed Unicode without NUL, and at most 120 UTF-16 code units.
 - `needs` lists unique prerequisite job names in the same workflow and defaults to `[]`. The parser rejects unresolved names and dependency cycles. A dependency represents an ordering and success requirement. Each job has its own workspace.
 - `resourceClass` defaults to `standard`. The identifier starts with a lowercase ASCII letter and can include lowercase ASCII letters, digits, and single hyphens between segments. Trunk owns the resource catalog, eligibility, scheduling, authorization, and execution.
@@ -55,9 +56,9 @@ The V3 helpers validate and return frozen plain data. The same `WorkflowPlanV3` 
 
 ### Canonical data and scheduling graph
 
-`canonicalWorkflowPlan(plan)` and `workflowPlanDigest(plan)` apply V3 defaults, drop empty environment maps and sort trigger and dependency arrays. Canonical JSON sorts object keys lexicographically and preserves step order. Unknown fields, malformed values and unsupported versions raise `WorkflowValidationError`.
+`canonicalWorkflowPlan(plan)` and `workflowPlanDigest(plan)` apply V3 defaults, drop empty environment maps and service lists, sort trigger and dependency arrays, and deduplicate and sort service names. The SDK preserves unknown service names for repository-side resolution. Canonical JSON sorts object keys lexicographically and preserves step order. Unknown fields, malformed values and unsupported versions raise `WorkflowValidationError`.
 
-`extractWorkflowSchedulingGraph(plan)` validates the complete V3 plan and returns a frozen projection with the version, named workflows, triggers, Candidate activation, named jobs, dependencies and resource classes. Changes to valid image, step, directory or environment settings leave the graph unchanged. Trunk can compare this projection with an admitted static graph during later execution integration.
+`extractWorkflowSchedulingGraph(plan)` validates the complete V3 plan and returns a frozen projection with the version, named workflows, triggers, Candidate activation, service filters, named jobs, dependencies and resource classes. Changes to valid image, step, directory or environment settings leave the graph unchanged. Trunk can compare this projection with an admitted static graph during later execution integration.
 
 ## Quick start: WorkflowPlanV1
 
