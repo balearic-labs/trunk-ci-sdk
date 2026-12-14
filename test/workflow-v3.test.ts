@@ -213,3 +213,40 @@ test('V3 rejects malformed or unsupported data at every level', () => {
   }
   assert.throws(() => extractWorkflowSchedulingGraph({ version: 1, jobs: {} }), WorkflowValidationError);
 });
+
+test('V3 includes immutable service references in canonical plans and scheduling graphs', async () => {
+  const jobs = { test: simpleJob };
+  const names = ['Web UI', 'API', 'unknown', 'API'];
+  const plan = workflowV3({
+    verify: namedWorkflowV3({ triggers: ['candidate'], services: names, jobs }),
+    publish: { triggers: ['landed', 'cleanup'], services: ['API'], jobs },
+  });
+  names.length = 0;
+  const graph = extractWorkflowSchedulingGraph(plan);
+  assert.deepEqual(graph.workflows.verify?.services, ['API', 'Web UI', 'unknown']);
+  assert.ok(Object.isFrozen(graph.workflows.verify?.services));
+  assert.deepEqual(graph.workflows.publish?.services, ['API']);
+  const plain = JSON.parse(JSON.stringify(plan));
+  plain.workflows.verify.services = ['unknown', 'Web UI', 'API'];
+  assert.equal(await workflowPlanDigest(plain), await workflowPlanDigest(plan));
+  plain.workflows.verify.services = ['API'];
+  assert.notDeepEqual(extractWorkflowSchedulingGraph(plain), graph);
+  assert.notEqual(await workflowPlanDigest(plain), await workflowPlanDigest(plan));
+});
+
+test('V3 empty service filters preserve the unfiltered plan and graph', () => {
+  const ci = { triggers: ['candidate'], jobs: { test: simpleJob } } as const;
+  const plain = workflowV3({ ci });
+  const empty = workflowV3({ ci: { ...ci, services: [] } });
+  assert.equal(canonicalWorkflowPlan(empty), canonicalWorkflowPlan(plain));
+  assert.deepEqual(extractWorkflowSchedulingGraph(empty), extractWorkflowSchedulingGraph(plain));
+});
+
+test('V3 validates static service references only at workflow level', () => {
+  const ci = { triggers: ['cleanup'], jobs: { test: simpleJob } };
+  const parse = (workflow: unknown) => parseWorkflowPlan({ version: 3, workflows: { ci: workflow } });
+  for (const services of [undefined, null, 'API', [1], [' '], ['a\0b'], ['\ud800'], Array(1)]) {
+    assert.throws(() => parse({ ...ci, services }), WorkflowValidationError);
+  }
+  assert.throws(() => parse({ ...ci, jobs: { test: { ...simpleJob, services: [] } } }), WorkflowValidationError);
+});

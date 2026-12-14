@@ -56,6 +56,7 @@ export type JobPlanV3 = Readonly<{
 export type NamedWorkflowPlanV3 = Readonly<{
   triggers: readonly WorkflowTriggerV3[];
   activation?: CandidateActivationV3;
+  services?: readonly string[];
   jobs: Readonly<Record<string, JobPlanV3>>;
 }>;
 
@@ -69,6 +70,7 @@ export type WorkflowSchedulingGraphV3 = Readonly<{
   workflows: Readonly<Record<string, Readonly<{
     triggers: readonly WorkflowTriggerV3[];
     activation?: CandidateActivationV3;
+    services?: readonly string[];
     jobs: Readonly<Record<string, Readonly<{
       needs: readonly string[];
       resourceClass: string;
@@ -165,6 +167,7 @@ export function extractWorkflowSchedulingGraph(input: unknown): WorkflowScheduli
     return [name, Object.freeze({
       triggers: workflow.triggers,
       ...(workflow.activation === undefined ? {} : { activation: workflow.activation }),
+      ...(workflow.services === undefined ? {} : { services: workflow.services }),
       jobs: Object.freeze(jobs),
     })] as const;
   });
@@ -273,10 +276,16 @@ function parseNamedWorkflowV3(input: unknown, label: string): Omit<NamedWorkflow
   readonly jobs: Readonly<Record<string, ReturnType<typeof parseJobV3>>>;
 } {
   const value = asDataRecord(input, label);
-  assertExactKeys(value, ['triggers', 'jobs'], label, ['activation']);
+  assertExactKeys(value, ['triggers', 'jobs'], label, ['activation', 'services']);
   const triggers = parseDataArray(value.triggers, `${label}.triggers`, parseTrigger);
   if (triggers.length === 0) throw new WorkflowValidationError(`${label}.triggers must not be empty`);
   const orderedTriggers = sortedUnique(triggers, `${label}.triggers`);
+
+  // Keep unresolved references in static evidence. Only Trunk knows the repository services.
+  const services = Object.hasOwn(value, 'services')
+    ? parseDataArray(value.services, `${label}.services`, parseNonblankString)
+    : [];
+  const filter = services.length ? { services: Object.freeze([...new Set(services)].sort()) } : {};
 
   const jobs = parseNamedMap(value.jobs, `${label}.jobs`, 'workflow job name', parseJobV3);
   validateDependencies(jobs, `${label}.jobs`);
@@ -285,14 +294,14 @@ function parseNamedWorkflowV3(input: unknown, label: string): Omit<NamedWorkflow
     if (Object.hasOwn(value, 'activation')) {
       throw new WorkflowValidationError(`${label}.activation requires a candidate trigger`);
     }
-    return Object.freeze({ triggers: orderedTriggers, jobs });
+    return Object.freeze({ triggers: orderedTriggers, ...filter, jobs });
   }
 
   const activation = Object.hasOwn(value, 'activation') ? value.activation : 'eager';
   if (activation !== 'eager' && activation !== 'ready') {
     throw new WorkflowValidationError(`${label}.activation must be "eager" or "ready"`);
   }
-  return Object.freeze({ triggers: orderedTriggers, activation, jobs });
+  return Object.freeze({ triggers: orderedTriggers, activation, ...filter, jobs });
 }
 
 function parseJobV3(input: unknown, label: string) {
